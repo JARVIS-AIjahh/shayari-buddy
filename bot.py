@@ -125,10 +125,15 @@ def render_card(lines, out_path, handle=None, avatar_path=None, brand=None):
         top = 110 + d + 70
 
     avail_h = H - top - 260
+    # keep every authored line on one line: pick the largest size where they all fit,
+    # then shrink further only if the block is too tall for the canvas
     size = 84
-    font = _font(SERIF_CANDIDATES, size)
-    wrapped, heights = [], []
-    while size >= 40:
+    while size > 40:
+        font = _font(SERIF_CANDIDATES, size)
+        if all(draw.textlength(ln, font=font) <= max_w for ln in lines if ln.strip()):
+            break
+        size -= 2
+    while True:
         font = _font(SERIF_CANDIDATES, size)
         wrapped = []
         for ln in lines:
@@ -138,9 +143,7 @@ def render_card(lines, out_path, handle=None, avatar_path=None, brand=None):
                 wrapped.extend(_wrap(draw, ln, font, max_w))
         gap = int(size * 0.62)
         heights = [gap if not w else int(size * 1.45) for w in wrapped]
-        if sum(heights) <= avail_h and all(
-            draw.textlength(w, font=font) <= max_w for w in wrapped if w
-        ):
+        if sum(heights) <= avail_h or size <= 34:
             break
         size -= 2
     total = sum(heights)
