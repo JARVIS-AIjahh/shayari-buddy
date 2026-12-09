@@ -328,7 +328,30 @@ def ensure_font():
 ensure_font()
 
 
+def _serve():
+    """Tiny HTTP endpoint so Render keeps the web service alive and pingers get a 200."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"shayari bot ok")
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    port = int(os.environ.get("PORT", "10000"))
+    threading.Thread(target=lambda: HTTPServer(("0.0.0.0", port), H).serve_forever(), daemon=True).start()
+
+
 def main():
+    _serve()
     if not TOKEN:
         raise SystemExit("BOT_TOKEN missing")
     offset = 0
