@@ -29,40 +29,17 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 W, H = 1080, 1920
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-FONT_URLS = [
-    "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifdevanagari/NotoSerifDevanagari%5Bwdth%2Cwght%5D.ttf",
-    "https://github.com/notofonts/noto-fonts/raw/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf",
-]
 SERIF_CANDIDATES = [
     os.path.join(_HERE, "NotoSerifDevanagari-Regular.ttf"),
+    os.path.join(_HERE, "fonts", "NotoSansDevanagari-Regular.ttf"),
     "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Regular.ttf",
     "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
 ]
-
-
-def ensure_font():
-    """Download the free Devanagari font once if the host does not ship it."""
-    target = SERIF_CANDIDATES[0]
-    if os.path.exists(target) and os.path.getsize(target) > 50000:
-        return
-    import urllib.request
-    for url in FONT_URLS:
-        try:
-            with urllib.request.urlopen(url, timeout=60) as r:
-                data = r.read()
-            if len(data) > 50000:
-                with open(target, "wb") as fh:
-                    fh.write(data)
-                return
-        except Exception as exc:
-            print("font fetch failed:", url, exc, flush=True)
 SERIF_BOLD_CANDIDATES = [
     "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-SemiBold.ttf",
     "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Bold.ttf",
     "/usr/share/fonts/truetype/noto/NotoSansDevanagari-SemiBold.ttf",
 ]
-
-ensure_font()
 
 INK = (243, 236, 224)
 GOLD = (201, 162, 74)
@@ -203,6 +180,176 @@ def render_card(lines, out_path, brand=None):
 
     img.save(out_path, "PNG")
     return out_path
+
+
+TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+API = f"https://api.telegram.org/bot{TOKEN}"
+
+SHAYARI = {
+    "dard": [
+        [
+            "भीड़ में रहकर भी तन्हा रहा मैं,",
+            "हर ख़ुशी में सबसे जुदा रहा मैं।",
+            "",
+            "किसी ने न पूछा मेरा हाल कभी,",
+            "फिर भी हँसकर सबसे मिला मैं।",
+        ],
+        [
+            "दिल टूटा तो आवाज़ नहीं हुई,",
+            "बस भीतर कुछ टूटता रहा।",
+            "",
+            "लोग समझे मैं ख़ामोश हूँ,",
+            "मैं ख़ुद से ही रूठता रहा।",
+        ],
+    ],
+    "ishq": [
+        [
+            "तेरा नाम लूँ तो दुआ बन जाए,",
+            "तेरी याद आए तो हवा बन जाए।",
+            "",
+            "मैं तुझको भूलना चाहूँ भी तो कैसे,",
+            "तू ज़िक्र में मेरे सदा बन जाए।",
+        ]
+    ],
+    "zindagi": [
+        [
+            "ज़िंदगी गुज़ार तो रही है,",
+            "बस अब पहले जैसी नहीं।",
+            "",
+            "वो तो शायद भूल भी गया,",
+            "पर ये दिल मानता नहीं।",
+        ]
+    ],
+    "yaad": [
+        [
+            "हर रात मुझे एक नाम याद आता है,",
+            "कभी सुबह तो कभी शाम याद आता है।",
+            "",
+            "जब दिल करता है कर लूँ दुनिया से बातें,",
+            "तब सिर्फ़ तेरा सलाम याद आता है।",
+        ]
+    ],
+    "dost": [
+        [
+            "जो हँसते हुए भी दर्द छुपाए बैठे हैं,",
+            "वही लोग सबसे ज़्यादा अकेले हैं।",
+            "",
+            "कभी पूछ लेना उनका हाल भी,",
+            "जो सबका हाल पूछते रहते हैं।",
+        ]
+    ],
+}
+
+GREETINGS = {"hi", "hello", "hey", "hii", "hlo", "namaste", "start", "hii!", "hello!"}
+
+WELCOME = (
+    "नमस्ते! मैं Shayari Buddy हूँ।\n\n"
+    "हर शायरी एक कार्ड पर बनाकर भेजता हूँ।\n\n"
+    "/shayari - किसी भी मूड की शायरी\n"
+    "मूड: dard, ishq, zindagi, yaad, dost\n"
+    "या अपनी लाइन भेजो, उसका कार्ड बना दूँगा।"
+)
+
+
+def api(method, **params):
+    files = params.pop("files", None)
+    r = requests.post(f"{API}/{method}", data=params, files=files, timeout=60)
+    return r.json()
+
+
+def send_card(chat_id, lines, caption=None):
+    path = f"/tmp/card-{chat_id}-{int(time.time())}.png"
+    render_card(lines, path)
+    with open(path, "rb") as fh:
+        return api(
+            "sendPhoto",
+            chat_id=chat_id,
+            caption=caption or "",
+            files={"photo": ("shayari.png", fh, "image/png")},
+        )
+
+
+def pick(mood=None):
+    if mood and mood in SHAYARI:
+        return random.choice(SHAYARI[mood])
+    pool = [s for v in SHAYARI.values() for s in v]
+    return random.choice(pool)
+
+
+def handle(msg):
+    chat_id = msg["chat"]["id"]
+    text = (msg.get("text") or "").strip()
+    low = text.lower()
+
+    if low.startswith("/start") or low.startswith("/help") or low in GREETINGS:
+        api("sendMessage", chat_id=chat_id, text=WELCOME)
+        return send_card(chat_id, pick(), "शायरी बॉट - Shayari Buddy")
+
+    if low.startswith("/shayari"):
+        mood = low.split(maxsplit=1)[1] if len(low.split()) > 1 else None
+        return send_card(chat_id, pick(mood))
+
+    if text:
+        # custom line from the user, split on newlines or |
+        raw = text.replace("|", "\n")
+        lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
+        if 1 <= len(lines) <= 8:
+            return send_card(chat_id, lines)
+        api("sendMessage", chat_id=chat_id, text="8 लाइन तक की शायरी भेजो।")
+        return None
+
+    return None
+
+
+FONT_URLS = [
+    "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifdevanagari/NotoSerifDevanagari%5Bwdth%2Cwght%5D.ttf",
+    "https://github.com/notofonts/noto-fonts/raw/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf",
+]
+
+
+def ensure_font():
+    """Download the free Devanagari font once if the host does not ship it."""
+    target = SERIF_CANDIDATES[0]
+    if os.path.exists(target) and os.path.getsize(target) > 50000:
+        return
+    import urllib.request
+    for url in FONT_URLS:
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                data = r.read()
+            if len(data) > 50000:
+                with open(target, "wb") as fh:
+                    fh.write(data)
+                return
+        except Exception as exc:
+            print("font fetch failed:", url, exc, flush=True)
+
+
+ensure_font()
+
+
+def main():
+    if not TOKEN:
+        raise SystemExit("BOT_TOKEN missing")
+    offset = 0
+    api("setMyCommands", commands='[{"command":"shayari","description":"Random shayari card"},{"command":"help","description":"How to use"}]')
+    print("bot started", flush=True)
+    while True:
+        try:
+            data = api("getUpdates", offset=offset, timeout=50).get("result", [])
+        except Exception as exc:  # network hiccup: back off, keep polling
+            print("poll error:", exc, flush=True)
+            time.sleep(5)
+            continue
+        for upd in data:
+            offset = upd["update_id"] + 1
+            msg = upd.get("message") or upd.get("edited_message")
+            if not msg:
+                continue
+            try:
+                handle(msg)
+            except Exception as exc:
+                print("handle error:", exc, flush=True)
 
 
 if __name__ == "__main__":
