@@ -18,6 +18,7 @@ Everything free: python-telegram-bot is optional; this uses raw HTTP so only
 
 from __future__ import annotations
 
+import json
 import os
 import random
 import time
@@ -35,18 +36,13 @@ SERIF_CANDIDATES = [
     "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Regular.ttf",
     "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
 ]
-SERIF_BOLD_CANDIDATES = [
-    "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-SemiBold.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Bold.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-SemiBold.ttf",
+BOLD_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
 ]
 
-INK = (243, 236, 224)
-GOLD = (201, 162, 74)
-GOLD_DIM = (122, 106, 69)
-TOP = (14, 12, 17)
-MID = (30, 23, 31)
-BOTTOM = (11, 10, 14)
+WHITE = (255, 255, 255)
+AVATAR_FILL = (38, 38, 38)
 
 
 def _font(paths, size):
@@ -56,127 +52,105 @@ def _font(paths, size):
     raise FileNotFoundError("Devanagari font not found in " + ", ".join(paths))
 
 
-def _background():
-    img = Image.new("RGB", (W, H), TOP)
-    d = ImageDraw.Draw(img)
-    for y in range(H):
-        t = y / (H - 1)
-        # gentle three-stop gradient
-        if t < 0.5:
-            k = t / 0.5
-            c = tuple(int(TOP[i] + (MID[i] - TOP[i]) * k) for i in range(3))
-        else:
-            k = (t - 0.5) / 0.5
-            c = tuple(int(MID[i] + (BOTTOM[i] - MID[i]) * k) for i in range(3))
-        d.line([(0, y), (W, y)], fill=c)
-
-    # soft glow behind the text block
-    glow = Image.new("L", (W, H), 0)
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse([W * 0.05, H * 0.30, W * 0.95, H * 0.72], fill=46)
-    glow = glow.filter(__import__("PIL.ImageFilter", fromlist=["GaussianBlur"]).GaussianBlur(140))
-    img = Image.composite(Image.new("RGB", (W, H), (60, 46, 40)), img, glow)
-    return img
-
-
-def _frame(img):
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle([46, 46, W - 46, H - 46], radius=26, outline=GOLD, width=5)
-    d.rounded_rectangle([66, 66, W - 66, H - 66], radius=16, outline=GOLD_DIM, width=2)
-
-    # small corner ticks
-    tick, gap = 54, 26
-    for cx, cy, sx, sy in (
-        (46 + gap, 46 + gap, 1, 1),
-        (W - 46 - gap, 46 + gap, -1, 1),
-        (46 + gap, H - 46 - gap, 1, -1),
-        (W - 46 - gap, H - 46 - gap, -1, -1),
-    ):
-        d.line([(cx, cy), (cx + sx * tick, cy)], fill=GOLD, width=4)
-        d.line([(cx, cy), (cx, cy + sy * tick)], fill=GOLD, width=4)
-    return img
+def _bold_font(size):
+    for p in BOLD_CANDIDATES:
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size), True
+    return _font(SERIF_CANDIDATES, size), False
 
 
 def _wrap(draw, text, font, max_w):
     words = text.split()
-    if not words:
-        return [""]
-    lines, cur = [], words[0]
-    for w in words[1:]:
-        probe = cur + " " + w
-        if draw.textlength(probe, font=font) <= max_w:
+    lines, cur = [], ""
+    for w in words:
+        probe = (cur + " " + w).strip()
+        if draw.textlength(probe, font=font) <= max_w or not cur:
             cur = probe
         else:
             lines.append(cur)
             cur = w
-    lines.append(cur)
+    if cur:
+        lines.append(cur)
     return lines
 
 
-def render_card(lines, out_path, brand=None):
-    """lines: list of strings; an empty string means a stanza gap."""
-    img = _background()
-    img = _frame(img)
+def _avatar(size, avatar_path=None, initial="S"):
+    """Circular avatar from an image file, or a plain dark disc with an initial."""
+    d = size
+    if avatar_path and os.path.exists(avatar_path):
+        src_img = Image.open(avatar_path).convert("RGB")
+        s = min(src_img.size)
+        left = (src_img.width - s) // 2
+        top = (src_img.height - s) // 2
+        src_img = src_img.crop((left, top, left + s, top + s)).resize((d, d), Image.LANCZOS)
+        mask = Image.new("L", (d * 4, d * 4), 0)
+        ImageDraw.Draw(mask).ellipse([0, 0, d * 4 - 1, d * 4 - 1], fill=255)
+        mask = mask.resize((d, d), Image.LANCZOS)
+        out = Image.new("RGB", (d, d), (0, 0, 0))
+        out.paste(src_img, (0, 0), mask)
+        return out
+    out = Image.new("RGB", (d, d), (0, 0, 0))
+    dr = ImageDraw.Draw(out)
+    dr.ellipse([0, 0, d - 1, d - 1], fill=AVATAR_FILL)
+    f, _ = _bold_font(int(d * 0.46))
+    tw = dr.textlength(initial, font=f)
+    bbox = dr.textbbox((0, 0), initial, font=f)
+    dr.text(((d - tw) / 2, (d - (bbox[3] - bbox[1])) / 2 - bbox[1]), initial, font=f, fill=WHITE)
+    return out
+
+
+def render_card(lines, out_path, handle=None, avatar_path=None, brand=None):
+    """Instagram-style card: pure black, optional avatar + handle header, white Devanagari.
+
+    lines: list of strings; an empty string means a stanza gap.
+    No handle means the plain variant: text only, no header, nothing decorative.
+    """
+    img = Image.new("RGB", (W, H), (0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    max_w = W - 2 * 150
-    # prefer keeping each authored line on one line: shrink until they all fit
+    margin = 96
+    max_w = W - 2 * margin
+
+    top = 0
+    if handle:
+        d = 108
+        av = _avatar(d, avatar_path, initial=handle.lstrip("@")[:1].upper() or "S")
+        img.paste(av, (margin, 110))
+        hf, bold_native = _bold_font(42)
+        sw = 0 if bold_native else 2
+        hb = draw.textbbox((0, 0), handle, font=hf, stroke_width=sw)
+        hy = 110 + (d - (hb[3] - hb[1])) / 2 - hb[1]
+        draw.text((margin + d + 26, hy), handle, font=hf, fill=WHITE,
+                  stroke_width=sw, stroke_fill=WHITE)
+        top = 110 + d + 70
+
+    avail_h = H - top - 260
     size = 84
-    chosen = None
-    while size >= 46:
-        font = _font(SERIF_CANDIDATES, size)
-        if all(draw.textlength(ln, font=font) <= max_w for ln in lines if ln.strip()):
-            chosen = size
-            break
-        size -= 2
-    if chosen is None:
-        chosen = 44
-    size = chosen
     font = _font(SERIF_CANDIDATES, size)
-    gap = int(size * 0.66)
-    wrapped = []
-    for ln in lines:
-        if not ln.strip():
-            wrapped.append("")
-        else:
-            wrapped.extend(_wrap(draw, ln, font, max_w))
-    heights = [gap if not w else int(size * 1.5) for w in wrapped]
-    total = sum(heights)
-    while total > H - 2 * 340 and size > 34:
-        size -= 2
+    wrapped, heights = [], []
+    while size >= 40:
         font = _font(SERIF_CANDIDATES, size)
-        gap = int(size * 0.66)
         wrapped = []
         for ln in lines:
             if not ln.strip():
                 wrapped.append("")
             else:
                 wrapped.extend(_wrap(draw, ln, font, max_w))
-        heights = [gap if not w else int(size * 1.5) for w in wrapped]
-        total = sum(heights)
+        gap = int(size * 0.62)
+        heights = [gap if not w else int(size * 1.45) for w in wrapped]
+        if sum(heights) <= avail_h and all(
+            draw.textlength(w, font=font) <= max_w for w in wrapped if w
+        ):
+            break
+        size -= 2
+    total = sum(heights)
 
-    y = (H - total) / 2 + 40
+    y = top + (avail_h - total) / 2
     for w, h in zip(wrapped, heights):
         if w:
             tw = draw.textlength(w, font=font)
-            draw.text(((W - tw) / 2, y), w, font=font, fill=INK, anchor="la")
+            draw.text(((W - tw) / 2, y), w, font=font, fill=WHITE)
         y += h
-
-    # ornament under the text
-    oy = y + 34
-    if oy < H - 190:
-        d = 11
-        cx = W / 2
-        draw.polygon(
-            [(cx, oy - d), (cx + d, oy), (cx, oy + d), (cx - d, oy)], fill=GOLD
-        )
-        draw.line([(cx - 150, oy), (cx - 40, oy)], fill=GOLD_DIM, width=2)
-        draw.line([(cx + 40, oy), (cx + 150, oy)], fill=GOLD_DIM, width=2)
-
-    if brand:
-        bf = _font(SERIF_CANDIDATES, 30)
-        tw = draw.textlength(brand, font=bf)
-        draw.text(((W - tw) / 2, H - 150), brand, font=bf, fill=GOLD_DIM, anchor="la")
 
     img.save(out_path, "PNG")
     return out_path
@@ -251,6 +225,54 @@ WELCOME = (
 )
 
 
+# Profiles are held in process memory only. Nothing is written to disk, so a
+# restart or redeploy clears them and every card goes back to the plain variant.
+# That is deliberate: a "delete" that leaves a copy somewhere is not a delete.
+PROFILES = {}
+
+
+def user_settings(uid):
+    u = PROFILES.get(str(uid)) or {}
+    return u.get("handle") or None, u.get("pic") or None
+
+
+def update_user(uid, **fields):
+    key = str(uid)
+    cur = dict(PROFILES.get(key) or {})
+    for k, v in fields.items():
+        if v is None:
+            cur.pop(k, None)
+        else:
+            cur[k] = v
+    if cur:
+        PROFILES[key] = cur
+    else:
+        PROFILES.pop(key, None)
+    return cur
+
+
+def avatar_file(uid, pic):
+    """Fetch the user's own Telegram photo to /tmp and cache it. Never a shared copy."""
+    if not pic:
+        return None
+    cached = "/tmp/avatar-" + str(uid) + ".img"
+    if os.path.exists(cached) and os.path.getsize(cached) > 500:
+        return cached
+    try:
+        info = (api("getFile", file_id=pic) or {}).get("result") or {}
+        fp = info.get("file_path")
+        if not fp:
+            return None
+        r = requests.get("https://api.telegram.org/file/bot" + TOKEN + "/" + fp, timeout=30)
+        r.raise_for_status()
+        with open(cached, "wb") as fh:
+            fh.write(r.content)
+        return cached
+    except Exception as exc:
+        print("avatar fetch failed:", exc, flush=True)
+        return None
+
+
 def api(method, **params):
     files = params.pop("files", None)
     r = requests.post(f"{API}/{method}", data=params, files=files, timeout=60)
@@ -258,8 +280,9 @@ def api(method, **params):
 
 
 def send_card(chat_id, lines, caption=None):
-    path = f"/tmp/card-{chat_id}-{int(time.time())}.png"
-    render_card(lines, path)
+    handle, pic = user_settings(chat_id)
+    path = "/tmp/card-" + str(chat_id) + "-" + str(int(time.time())) + ".png"
+    render_card(lines, path, handle=handle, avatar_path=avatar_file(chat_id, pic))
     with open(path, "rb") as fh:
         return api(
             "sendPhoto",
@@ -281,30 +304,71 @@ def handle(msg):
     text = (msg.get("text") or "").strip()
     low = text.lower()
 
+    if low.startswith("/sethandle"):
+        parts = text.split(maxsplit=1)
+        name = parts[1].strip() if len(parts) > 1 else ""
+        if not name:
+            api("sendMessage", chat_id=chat_id, text="Use: /sethandle yourname")
+            return None
+        name = name[:32]
+        if not name.startswith("@"):
+            name = "@" + name
+        update_user(chat_id, handle=name)
+        api("sendMessage", chat_id=chat_id, text="Handle set to " + name + ". Your cards will carry it.")
+        return send_card(chat_id, pick())
+
+    if low.startswith("/setpic"):
+        photos = msg.get("photo")
+        if not photos:
+            reply = msg.get("reply_to_message") or {}
+            photos = reply.get("photo")
+        if not photos:
+            api(
+                "sendMessage",
+                chat_id=chat_id,
+                text="Send a photo with /setpic as the caption, or reply to a photo with /setpic.",
+            )
+            return None
+        file_id = photos[-1]["file_id"]
+        update_user(chat_id, pic=file_id)
+        try:
+            os.remove("/tmp/avatar-" + str(chat_id) + ".img")
+        except OSError:
+            pass
+        api("sendMessage", chat_id=chat_id, text="Picture saved.")
+        return send_card(chat_id, pick())
+
+    if low.startswith("/clearhandle"):
+        update_user(chat_id, handle=None)
+        api("sendMessage", chat_id=chat_id, text="Handle cleared. Your cards are plain again.")
+        return None
+
+    if low.startswith("/clearpic"):
+        update_user(chat_id, pic=None)
+        try:
+            os.remove("/tmp/avatar-" + str(chat_id) + ".img")
+        except OSError:
+            pass
+        api("sendMessage", chat_id=chat_id, text="Picture deleted.")
+        return None
+
     if low.startswith("/start") or low.startswith("/help") or low in GREETINGS:
         api("sendMessage", chat_id=chat_id, text=WELCOME)
-        return send_card(chat_id, pick(), "शायरी बॉट - Shayari Buddy")
+        return send_card(chat_id, pick())
 
     if low.startswith("/shayari"):
         mood = low.split(maxsplit=1)[1] if len(low.split()) > 1 else None
         return send_card(chat_id, pick(mood))
 
     if text:
-        # custom line from the user, split on newlines or |
         raw = text.replace("|", "\n")
         lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
         if 1 <= len(lines) <= 8:
             return send_card(chat_id, lines)
-        api("sendMessage", chat_id=chat_id, text="8 लाइन तक की शायरी भेजो।")
+        api("sendMessage", chat_id=chat_id, text="8 \u0932\u093e\u0907\u0928 \u0924\u0915 \u0915\u0940 \u0936\u093e\u092f\u0930\u0940 \u092d\u0947\u091c\u094b\u0964")
         return None
 
     return None
-
-
-FONT_URLS = [
-    "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifdevanagari/NotoSerifDevanagari%5Bwdth%2Cwght%5D.ttf",
-    "https://github.com/notofonts/noto-fonts/raw/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf",
-]
 
 
 def ensure_font():
@@ -332,7 +396,9 @@ def _serve():
 
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path.startswith("/_card"):
+            # Fixed demo card only. Path and query are never read, so nothing in a
+            # URL can put text or a picture on the card.
+            if self.path.split("?")[0] == "/_card":
                 try:
                     render_card([
                         "मेरी हर सुबह का आगाज़ तुमसे होता है,",
@@ -377,7 +443,14 @@ def main():
     if not TOKEN:
         raise SystemExit("BOT_TOKEN missing")
     offset = 0
-    api("setMyCommands", commands='[{"command":"shayari","description":"Random shayari card"},{"command":"help","description":"How to use"}]')
+    api("setMyCommands", commands=json.dumps([
+        {"command": "shayari", "description": "Random shayari card"},
+        {"command": "sethandle", "description": "Put your name on your cards"},
+        {"command": "setpic", "description": "Use a photo as your card avatar"},
+        {"command": "clearhandle", "description": "Remove your handle"},
+        {"command": "clearpic", "description": "Delete your avatar photo"},
+        {"command": "help", "description": "How to use"},
+    ]))
     print("bot started", flush=True)
     while True:
         try:
