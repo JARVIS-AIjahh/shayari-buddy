@@ -332,6 +332,27 @@ def _serve():
 
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path.startswith("/_card"):
+                try:
+                    render_card([
+                        "मेरी हर सुबह का आगाज़ तुमसे होता है,",
+                        "दिल का हर एक साज़ तुमसे होता है,",
+                        "और कहीं देखें न ये मेरी आँखें अब,",
+                        "ज़िंदगी का हर ख़्वाब तुमसे होता है।",
+                    ], "/tmp/live-card.png")
+                    with open("/tmp/live-card.png", "rb") as fh:
+                        data = fh.read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                except Exception as exc:
+                    self.send_response(500)
+                    self.end_headers()
+                    self.wfile.write(("card error: " + str(exc)).encode())
+                    return
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"shayari bot ok")
