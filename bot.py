@@ -325,9 +325,6 @@ def ensure_font():
             print("font fetch failed:", url, exc, flush=True)
 
 
-ensure_font()
-
-
 def _serve():
     """Tiny HTTP endpoint so Render keeps the web service alive and pingers get a 200."""
     import threading
@@ -352,6 +349,10 @@ def _serve():
 
 def main():
     _serve()
+    try:
+        ensure_font()
+    except Exception as exc:
+        print("font init failed:", exc, flush=True)
     if not TOKEN:
         raise SystemExit("BOT_TOKEN missing")
     offset = 0
